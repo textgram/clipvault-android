@@ -13,12 +13,18 @@ class ClipRepository(private val dao: ClipDao) {
         val trimmed = content.trim()
         if (trimmed.isEmpty()) return -1
         if (trimmed.length > 50000) return -1
+        val existing = dao.findByContent(trimmed)
+        if (existing != null) {
+            dao.updateTimestamp(existing.id, System.currentTimeMillis())
+            return existing.id
+        }
         val category = ClipCategory.detect(trimmed).name
         val item = ClipItem(
             content = trimmed,
             category = category,
             charCount = trimmed.length,
-            wordCount = trimmed.split("\\s+".toRegex()).filter { it.isNotBlank() }.size
+            wordCount = trimmed.split("\\s+".toRegex()).filter { it.isNotBlank() }.size,
+            timestamp = System.currentTimeMillis()
         )
         return dao.insert(item)
     }

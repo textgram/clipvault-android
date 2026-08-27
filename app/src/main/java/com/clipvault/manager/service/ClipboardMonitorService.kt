@@ -23,7 +23,6 @@ class ClipboardMonitorService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var repository: ClipRepository
     private var lastCaptured: String = ""
-    private var lastCaptureTime: Long = 0L
     private var monitorJob: Job? = null
 
     companion object {
@@ -63,7 +62,7 @@ class ClipboardMonitorService : Service() {
         monitorJob = serviceScope.launch {
             while (isActive) {
                 handleClipboardChange()
-                delay(1500)
+                delay(2000)
             }
         }
     }
@@ -89,9 +88,8 @@ class ClipboardMonitorService : Service() {
             val text = clip.getItemAt(0).coerceToText(this).toString().trim()
             if (text.isBlank()) return
             if (text.length > 50000) return
-            if (text == lastCaptured && System.currentTimeMillis() - lastCaptureTime < 1000) return
+            if (text == lastCaptured) return
             lastCaptured = text
-            lastCaptureTime = System.currentTimeMillis()
             repository.insert(text)
         } catch (_: Exception) {}
     }

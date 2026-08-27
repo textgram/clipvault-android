@@ -17,11 +17,17 @@ interface ClipDao {
     @Query("SELECT * FROM clips WHERE isPinned = 1 ORDER BY timestamp DESC")
     fun getPinnedClips(): Flow<List<ClipItem>>
 
+    @Query("SELECT * FROM clips ORDER BY timestamp DESC LIMIT 1")
+    suspend fun getLatest(): ClipItem?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(clip: ClipItem): Long
 
     @Update
     suspend fun update(clip: ClipItem)
+
+    @Query("UPDATE clips SET timestamp = :timestamp WHERE id = :id")
+    suspend fun updateTimestamp(id: Long, timestamp: Long)
 
     @Query("UPDATE clips SET isPinned = :pinned WHERE id = :id")
     suspend fun setPinned(id: Long, pinned: Boolean)

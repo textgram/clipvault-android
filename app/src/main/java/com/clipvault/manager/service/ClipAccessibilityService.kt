@@ -14,7 +14,6 @@ class ClipAccessibilityService : AccessibilityService() {
     private lateinit var repository: ClipRepository
     private var clipboardManager: ClipboardManager? = null
     private var lastCaptured: String = ""
-    private var lastCaptureTime: Long = 0L
     private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
 
     override fun onServiceConnected() {
@@ -40,7 +39,7 @@ class ClipAccessibilityService : AccessibilityService() {
             type == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
         ) {
             serviceScope.launch {
-                delay(150)
+                delay(250)
                 checkAndSave()
             }
         }
@@ -53,9 +52,8 @@ class ClipAccessibilityService : AccessibilityService() {
             val text = clip.getItemAt(0).coerceToText(this@ClipAccessibilityService).toString().trim()
             if (text.isBlank()) return
             if (text.length > 50000) return
-            if (text == lastCaptured && System.currentTimeMillis() - lastCaptureTime < 800) return
+            if (text == lastCaptured) return
             lastCaptured = text
-            lastCaptureTime = System.currentTimeMillis()
             repository.insert(text)
         } catch (_: Exception) {}
     }

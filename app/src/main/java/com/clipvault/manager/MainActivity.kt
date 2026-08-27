@@ -181,15 +181,19 @@ fun AppContent(
         }
     }
 
+    var lastPolled by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1200)
+            delay(2000)
             try {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val clip = cm.primaryClip
                 if (clip != null && clip.itemCount > 0) {
-                    val txt = clip.getItemAt(0).coerceToText(context).toString()
-                    if (txt.isNotBlank()) viewModel.insertClip(txt)
+                    val txt = clip.getItemAt(0).coerceToText(context).toString().trim()
+                    if (txt.isNotBlank() && txt != lastPolled) {
+                        lastPolled = txt
+                        viewModel.insertClip(txt)
+                    }
                 }
             } catch (_: Exception) {}
         }
