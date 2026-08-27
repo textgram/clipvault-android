@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.text.TextUtils
 import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -69,11 +71,14 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             ClipVaultTheme {
-                AppContent(viewModel, onCopy = { text ->
-                    copyToClipboard(text)
-                }, onShare = { text ->
-                    shareText(text)
-                })
+                AppContent(
+                    viewModel = viewModel,
+                    onCopy = { text -> copyToClipboard(text) },
+                    onShare = { text -> shareText(text) },
+                    isAccessibilityEnabled = { isAccessibilityServiceEnabled() },
+                    onRequestAccessibility = { openAccessibilitySettings() },
+                    onStartMonitoring = { ClipboardMonitorService.start(this) }
+                )
             }
         }
 
@@ -91,12 +96,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startMonitorIfNeeded() {
-        val enabled = true
-        if (enabled) {
-            try {
-                ClipboardMonitorService.start(this)
-            } catch (_: Exception) {}
-        }
+        try { ClipboardMonitorService.start(this) } catch (_: Exception) {}
     }
 
     private fun checkClipboard() {
@@ -127,11 +127,39 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent.createChooser(intent, "Share via"))
         } catch (_: Exception) {}
     }
+
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        return try {
+            val expected = "${packageName}/${packageName}.service.ClipAccessibilityService"
+            val enabledServices = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+            val colonSplitter = TextUtils.SimpleStringSplitter(':')
+            colonSplitter.setString(enabledServices)
+            while (colonSplitter.hasNext()) {
+                if (colonSplitter.next().equals(expected, ignoreCase = true)) return true
+            }
+            false
+        } catch (_: Exception) { false }
+    }
+
+    private fun openAccessibilitySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (_: Exception) {
+            try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: Exception) {}
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun AppContent(viewModel: ClipViewModel, onCopy: (String) -> Unit, onShare: (String) -> Unit) {
+fun AppContent(
+    viewModel: ClipViewModel,
+    onCopy: (String) -> Unit,
+    onShare: (String) -> Unit,
+    isAccessibilityEnabled: () -> Boolean,
+    onRequestAccessibility: () -> Unit,
+    onStartMonitoring: () -> Unit
+) {
     val clips by viewModel.clips.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val selectedCategory by viewModel.selectedCategory.collectAsState()
@@ -144,10 +172,18 @@ fun AppContent(viewModel: ClipViewModel, onCopy: (String) -> Unit, onShare: (Str
     var showSettings by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf<ClipItem?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var accessibilityEnabled by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (true) {
+            accessibilityEnabled = isAccessibilityEnabled()
             delay(1000)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1200)
             try {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val clip = cm.primaryClip
@@ -157,6 +193,10 @@ fun AppContent(viewModel: ClipViewModel, onCopy: (String) -> Unit, onShare: (Str
                 }
             } catch (_: Exception) {}
         }
+    }
+
+    LaunchedEffect(Unit) {
+        onStartMonitoring()
     }
 
     Scaffold(
@@ -171,7 +211,7 @@ fun AppContent(viewModel: ClipViewModel, onCopy: (String) -> Unit, onShare: (Str
                         }
                         Column {
                             Text("ClipVault", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
-                            Text("$totalCount items saved", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$totalCount items • ${if (accessibilityEnabled) "Background ON" else "Background limited"}", style = MaterialTheme.typography.labelSmall, color = if (accessibilityEnabled) Color(0xFF00B894) else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 },
@@ -214,6 +254,29 @@ fun AppContent(viewModel: ClipViewModel, onCopy: (String) -> Unit, onShare: (Str
         contentWindowInsets = WindowInsets(0,0,0,0)
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            AnimatedVisibility(
+                visible = !accessibilityEnabled,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Enable background capture", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onErrorContainer)
+                            Text("Tap to enable Accessibility Service — this lets ClipVault save every copy even when app is closed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f))
+                        }
+                        Button(onClick = onRequestAccessibility, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text("Enable")
+                        }
+                    }
+                }
+            }
+
             SearchBar(
                 query = searchQuery,
                 onQueryChange = { viewModel.setSearch(it) },
@@ -309,6 +372,8 @@ fun AppContent(viewModel: ClipViewModel, onCopy: (String) -> Unit, onShare: (Str
         ModalBottomSheet(onDismissRequest = { showSettings = false }) {
             SettingsSheet(
                 autoDelete = autoDelete,
+                isAccessibilityEnabled = accessibilityEnabled,
+                onRequestAccessibility = onRequestAccessibility,
                 onAutoDeleteChange = { viewModel.setAutoDelete(it) },
                 onClearUnpinned = {
                     showSettings = false
@@ -468,7 +533,7 @@ fun EmptyState(query: String, category: ClipCategory) {
         Text(if (query.isNotEmpty()) "No matches" else "No clips yet", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
         Spacer(Modifier.height(8.dp))
         Text(
-            if (query.isNotEmpty()) "Try a different search term" else if (category != ClipCategory.ALL) "No ${category.name.lowercase()} clips found" else "Copy something and it will appear here automatically. ClipVault saves everything you copy.",
+            if (query.isNotEmpty()) "Try a different search term" else if (category != ClipCategory.ALL) "No ${category.name.lowercase()} clips found" else "Copy something and it will appear here automatically. Enable background service for full history.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -498,9 +563,31 @@ fun EditDialog(item: ClipItem, onDismiss: () -> Unit, onSave: (String) -> Unit) 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsSheet(autoDelete: AutoDeleteOption, onAutoDeleteChange: (AutoDeleteOption) -> Unit, onClearUnpinned: () -> Unit, onClearAll: () -> Unit, totalCount: Int) {
+fun SettingsSheet(
+    autoDelete: AutoDeleteOption,
+    isAccessibilityEnabled: Boolean,
+    onRequestAccessibility: () -> Unit,
+    onAutoDeleteChange: (AutoDeleteOption) -> Unit,
+    onClearUnpinned: () -> Unit,
+    onClearAll: () -> Unit,
+    totalCount: Int
+) {
     Column(modifier = Modifier.fillMaxWidth().padding(20.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Settings", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+
+        Card(colors = CardDefaults.cardColors(containerColor = if (isAccessibilityEnabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)), shape = RoundedCornerShape(16.dp)) {
+            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(if (isAccessibilityEnabled) Icons.Filled.CheckCircle else Icons.Filled.Error, contentDescription = null)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(if (isAccessibilityEnabled) "Background capture enabled" else "Background capture disabled", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                    Text(if (isAccessibilityEnabled) "ClipVault saves every copy even when closed" else "Enable accessibility to capture every copy in background", style = MaterialTheme.typography.bodySmall)
+                }
+                if (!isAccessibilityEnabled) {
+                    Button(onClick = onRequestAccessibility) { Text("Enable") }
+                }
+            }
+        }
+
         Divider()
         Text("Auto-delete", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -536,7 +623,7 @@ fun SettingsSheet(autoDelete: AutoDeleteOption, onAutoDeleteChange: (AutoDeleteO
             }
         }
         Spacer(Modifier.height(12.dp))
-        Text("ClipVault auto-captures clipboard in background. Pinned items are never auto-deleted. Works best when notification is allowed.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("How background capture works: Android 10+ blocks background clipboard access. ClipVault uses a foreground service (shows notification) + Accessibility Service (captures every copy event) + boot receiver (restarts after reboot). Pinned items are never auto-deleted. For best results, enable accessibility and disable battery optimization for ClipVault.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

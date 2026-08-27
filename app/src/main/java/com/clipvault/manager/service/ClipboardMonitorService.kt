@@ -22,6 +22,9 @@ class ClipboardMonitorService : Service() {
     private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var repository: ClipRepository
+    private var lastCaptured: String = ""
+    private var lastCaptureTime: Long = 0L
+    private var monitorJob: Job? = null
 
     companion object {
         const val CHANNEL_ID = "clipvault_monitor"
@@ -30,11 +33,15 @@ class ClipboardMonitorService : Service() {
         const val ACTION_STOP = "STOP"
         fun start(context: Context) {
             val intent = Intent(context, ClipboardMonitorService::class.java).apply { action = ACTION_START }
-            context.startForegroundService(intent)
+            try {
+                context.startForegroundService(intent)
+            } catch (_: Exception) {
+                try { context.startService(intent) } catch (_: Exception) {}
+            }
         }
         fun stop(context: Context) {
             val intent = Intent(context, ClipboardMonitorService::class.java).apply { action = ACTION_STOP }
-            context.startService(intent)
+            try { context.startService(intent) } catch (_: Exception) {}
         }
     }
 
@@ -48,6 +55,17 @@ class ClipboardMonitorService : Service() {
             serviceScope.launch { handleClipboardChange() }
         }
         clipboardManager?.addPrimaryClipChangedListener(listener!!)
+        startPeriodicCheck()
+    }
+
+    private fun startPeriodicCheck() {
+        monitorJob?.cancel()
+        monitorJob = serviceScope.launch {
+            while (isActive) {
+                handleClipboardChange()
+                delay(1500)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -68,16 +86,19 @@ class ClipboardMonitorService : Service() {
         try {
             val clip = clipboardManager?.primaryClip ?: return
             if (clip.itemCount == 0) return
-            val text = clip.getItemAt(0).coerceToText(this).toString()
+            val text = clip.getItemAt(0).coerceToText(this).toString().trim()
             if (text.isBlank()) return
-            if (text.length > 20000) return
+            if (text.length > 50000) return
+            if (text == lastCaptured && System.currentTimeMillis() - lastCaptureTime < 1000) return
+            lastCaptured = text
+            lastCaptureTime = System.currentTimeMillis()
             repository.insert(text)
         } catch (_: Exception) {}
     }
 
     private fun createChannel() {
         val channel = NotificationChannel(CHANNEL_ID, "Clipboard Monitor", NotificationManager.IMPORTANCE_LOW).apply {
-            description = "Keeps clipboard monitoring active"
+            description = "Keeps clipboard monitoring active and saves every copy in background"
             setShowBadge(false)
         }
         val nm = getSystemService(NotificationManager::class.java)
@@ -85,21 +106,29 @@ class ClipboardMonitorService : Service() {
     }
 
     private fun buildNotification(): Notification {
-        val pendingIntent = PendingIntent.getActivity(
+        val openIntent = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stopIntent = PendingIntent.getService(
+            this, 1, Intent(this, ClipboardMonitorService::class.java).apply { action = ACTION_STOP },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("ClipVault active")
-            .setContentText("Auto-saving clipboard")
+            .setContentText("Auto-saving every copy in background")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
-            .setContentIntent(pendingIntent)
+            .setContentIntent(openIntent)
+            .addAction(R.mipmap.ic_launcher, "Stop", stopIntent)
             .build()
     }
 
     override fun onDestroy() {
-        listener?.let { clipboardManager?.removePrimaryClipChangedListener(it) }
+        try {
+            listener?.let { clipboardManager?.removePrimaryClipChangedListener(it) }
+        } catch (_: Exception) {}
+        monitorJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }

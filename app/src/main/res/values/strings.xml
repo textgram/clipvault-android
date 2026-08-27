@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">ClipVault</string>
+    <string name="accessibility_desc">ClipVault uses Accessibility Service to automatically detect and save everything you copy, even when the app is in background. This allows true background clipboard history without needing to open the app each time.</string>
 </resources>
